@@ -58,6 +58,20 @@ func (p ProjectResult) PolicyStatus() []models.PolicySetStatus {
 	return policyStatuses
 }
 
+// PolicyCheckPending returns whether the project still has to be policy
+// checked after this result, given whether it had to before it.
+func (p ProjectResult) PolicyCheckPending(before bool) bool {
+	switch p.Command {
+	case Plan:
+		return true
+	case PolicyCheck:
+		if p.PolicyCheckResults != nil {
+			return false
+		}
+	}
+	return before
+}
+
 // PlanStatus returns the plan status.
 func (p ProjectResult) PlanStatus() models.ProjectPlanStatus {
 	switch p.Command {

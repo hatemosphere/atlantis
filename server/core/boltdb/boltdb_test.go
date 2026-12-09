@@ -654,10 +654,11 @@ func TestPullStatus_UpdateGet(t *testing.T) {
 	Equals(t, pull, maybeStatus.Pull) // nolint: staticcheck
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "default",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.ErroredPlanStatus,
+			Workspace:          "default",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.ErroredPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, status.Projects)
 	b.Close()
@@ -904,10 +905,11 @@ func TestPullStatus_UpdateSameCommitNewBaseBranch(t *testing.T) {
 	Equals(t, pull, maybeStatus.Pull)
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "staging",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.PlannedPlanStatus,
+			Workspace:          "staging",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.PlannedPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, maybeStatus.Projects)
 	b.Close()
@@ -966,10 +968,11 @@ func TestBoltDB_SameCommitBackfillBaseDoesNotPromoteLegacyOldBaseProjects(t *tes
 	Equals(t, "main", status.Pull.BaseBranch)
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "staging",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.PlannedPlanStatus,
+			Workspace:          "staging",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.PlannedPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, status.Projects)
 
@@ -1080,20 +1083,23 @@ func TestPullStatus_UpdateMerge_Apply(t *testing.T) {
 		Equals(t, pull, s.Pull)
 		Equals(t, []models.ProjectStatus{
 			{
-				RepoRelDir: "mergeme",
-				Workspace:  "default",
-				Status:     models.AppliedPlanStatus,
+				RepoRelDir:         "mergeme",
+				Workspace:          "default",
+				Status:             models.AppliedPlanStatus,
+				PolicyCheckPending: true,
 			},
 			{
-				RepoRelDir:  "projectname",
-				Workspace:   "default",
-				ProjectName: "projectname",
-				Status:      models.ErroredApplyStatus,
+				RepoRelDir:         "projectname",
+				Workspace:          "default",
+				ProjectName:        "projectname",
+				Status:             models.ErroredApplyStatus,
+				PolicyCheckPending: true,
 			},
 			{
-				RepoRelDir: "staythesame",
-				Workspace:  "default",
-				Status:     models.PlannedPlanStatus,
+				RepoRelDir:         "staythesame",
+				Workspace:          "default",
+				Status:             models.PlannedPlanStatus,
+				PolicyCheckPending: true,
 			},
 			{
 				RepoRelDir: "newresult",

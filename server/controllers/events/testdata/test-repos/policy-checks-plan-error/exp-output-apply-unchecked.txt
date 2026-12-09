@@ -1,0 +1,3 @@
+Ran Apply for dir: `dir1` workspace: `default`
+
+**Apply Failed**: Policies have not been checked for this plan; plan the project again before running apply.

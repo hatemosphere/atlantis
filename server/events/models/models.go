@@ -836,6 +836,10 @@ type ProjectStatus struct {
 	PolicyStatus []PolicySetStatus
 	// Status is the status of where this project is at in the planning cycle.
 	Status ProjectPlanStatus
+	// PolicyCheckPending is true from when the project is planned until a
+	// policy check has results for that plan. Status cannot tell, because an
+	// apply that is refused replaces it.
+	PolicyCheckPending bool
 }
 
 // ProjectPlanStatus is the status of where this project is at in the planning

@@ -173,3 +173,56 @@ func TestProjectCommandContextBuilder_PropagatesAPIWorkflowFlags(t *testing.T) {
 	assert.False(t, normalResult[0].SuppressJobOutput)
 	assert.False(t, normalResult[0].SuppressApplyWebhooks)
 }
+
+func TestProjectCommandContextBuilder_PolicyCheck(t *testing.T) {
+	RegisterMockTestingT(t)
+	mockCommentBuilder := mocks.NewMockCommentBuilder()
+	terraformClient := tfclientmocks.NewMockClient()
+	defaultBuilder := &events.DefaultProjectCommandContextBuilder{CommentBuilder: mockCommentBuilder}
+	policyCheckBuilder := &events.PolicyCheckProjectCommandContextBuilder{
+		ProjectCommandContextBuilder: defaultBuilder,
+		CommentBuilder:               mockCommentBuilder,
+	}
+
+	tests := []struct {
+		name        string
+		builder     events.ProjectCommandContextBuilder
+		projectName string
+		policyCheck bool
+		pending     bool
+		wantEnabled bool
+	}{
+		{name: "pending policy check", builder: policyCheckBuilder, projectName: "app", policyCheck: true, pending: true, wantEnabled: true},
+		{name: "pending policy check of a project without a name", builder: policyCheckBuilder, policyCheck: true, pending: true, wantEnabled: true},
+		{name: "policy checked", builder: policyCheckBuilder, projectName: "app", policyCheck: true, wantEnabled: true},
+		{name: "policy checks disabled for the project", builder: policyCheckBuilder, projectName: "app", pending: true},
+		{name: "policy checks disabled on the server", builder: defaultBuilder, projectName: "app", policyCheck: true, pending: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			projCfg := valid.MergedProjectCfg{
+				RepoRelDir:  "env",
+				Workspace:   "prod",
+				Name:        tt.projectName,
+				PolicyCheck: tt.policyCheck,
+				Workflow: valid.Workflow{
+					Name:  valid.DefaultWorkflowName,
+					Apply: valid.DefaultApplyStage,
+				},
+			}
+			ctx := &command.Context{
+				Log: logging.NewNoopLogger(t),
+				PullStatus: &models.PullStatus{Projects: []models.ProjectStatus{
+					{RepoRelDir: "other", Workspace: "prod", ProjectName: "other", PolicyCheckPending: !tt.pending},
+					{RepoRelDir: "env", Workspace: "prod", ProjectName: tt.projectName, PolicyCheckPending: tt.pending},
+				}},
+			}
+
+			got := tt.builder.BuildProjectContext(ctx, command.Apply, "", projCfg, []string{}, "repo", false, false, false, false, false, terraformClient)
+
+			assert.Len(t, got, 1)
+			assert.Equal(t, tt.wantEnabled, got[0].PolicyCheckEnabled)
+			assert.Equal(t, tt.pending, got[0].PolicyCheckPending)
+		})
+	}
+}

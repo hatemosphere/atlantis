@@ -5,13 +5,18 @@ package events_test
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	. "github.com/petergtz/pegomock/v4"
+	"github.com/runatlantis/atlantis/server/core/boltdb"
 	"github.com/runatlantis/atlantis/server/core/config/raw"
 	"github.com/runatlantis/atlantis/server/core/config/valid"
+	"github.com/runatlantis/atlantis/server/core/db"
+	"github.com/runatlantis/atlantis/server/core/redis"
 	"github.com/runatlantis/atlantis/server/events"
 	"github.com/runatlantis/atlantis/server/events/models"
 	"github.com/runatlantis/atlantis/server/logging"
@@ -897,5 +902,356 @@ func TestAggregateApplyRequirements_ValidateImportProject(t *testing.T) {
 			}
 			assert.Equalf(t, tt.wantFailure, gotFailure, "ValidateImportProject(%v, %v)", repoDir, tt.ctx)
 		})
+	}
+}
+
+// TestPoliciesPassed_RequiresPolicyCheckOfPlan verifies that the
+// policies_passed requirement is not met by a plan that has not been policy
+// checked. Policy checks are skipped for every project of a plan command in
+// which any project failed to plan, which leaves the other projects planned
+// with no policy status, or with the status of an earlier plan.
+func TestPoliciesPassed_RequiresPolicyCheckOfPlan(t *testing.T) {
+	const notChecked = "Policies have not been checked for this plan; plan the project again before running %s."
+	const notPassed = "All policies must pass for project before running %s."
+
+	passed := []models.PolicySetStatus{{PolicySetName: "policy1", Passed: true}}
+	failed := []models.PolicySetStatus{{PolicySetName: "policy1"}}
+	approved := []models.PolicySetStatus{{
+		PolicySetName: "policy1",
+		Approvals:     []models.PolicySetApproval{{Approver: "owner"}},
+	}}
+
+	tests := []struct {
+		name                string
+		pending             bool
+		planStatus          models.ProjectPlanStatus
+		policyStatus        []models.PolicySetStatus
+		policyCheckDisabled bool
+		api                 bool
+		// wantApply is the failure for apply and import, wantPlan for plan.
+		wantApply string
+		wantPlan  string
+	}{
+		{
+			name:       "planned and never policy checked",
+			pending:    true,
+			planStatus: models.PlannedPlanStatus,
+			wantApply:  notChecked,
+		},
+		{
+			name:       "planned with no changes and never policy checked",
+			pending:    true,
+			planStatus: models.PlannedNoChangesPlanStatus,
+			wantApply:  notChecked,
+		},
+		{
+			name:         "planned again after an earlier plan passed",
+			pending:      true,
+			planStatus:   models.PlannedPlanStatus,
+			policyStatus: passed,
+			wantApply:    notChecked,
+		},
+		{
+			name:         "planned again after an earlier plan was approved",
+			pending:      true,
+			planStatus:   models.PlannedPlanStatus,
+			policyStatus: approved,
+			wantApply:    notChecked,
+		},
+		{
+			name:         "planned again after an earlier plan failed",
+			pending:      true,
+			planStatus:   models.PlannedPlanStatus,
+			policyStatus: failed,
+			wantApply:    notChecked,
+			wantPlan:     notPassed,
+		},
+		{
+			// A refused apply is recorded as a failed one.
+			name:       "never policy checked and an apply was refused",
+			pending:    true,
+			planStatus: models.ErroredApplyStatus,
+			wantApply:  notChecked,
+		},
+		{
+			name:         "planned again after an earlier plan passed and an apply was refused",
+			pending:      true,
+			planStatus:   models.ErroredApplyStatus,
+			policyStatus: passed,
+			wantApply:    notChecked,
+		},
+		{
+			name:       "policy check errored without results",
+			pending:    true,
+			planStatus: models.ErroredPolicyCheckStatus,
+			wantApply:  notChecked,
+		},
+		{
+			name:         "policy check passed",
+			planStatus:   models.PassedPolicyCheckStatus,
+			policyStatus: passed,
+		},
+		{
+			name:       "policy check ran with no policy sets",
+			planStatus: models.PassedPolicyCheckStatus,
+		},
+		{
+			name:         "policy check failed",
+			planStatus:   models.ErroredPolicyCheckStatus,
+			policyStatus: failed,
+			wantApply:    notPassed,
+			wantPlan:     notPassed,
+		},
+		{
+			name:         "policy check failed and was approved",
+			planStatus:   models.PassedPolicyCheckStatus,
+			policyStatus: approved,
+		},
+		{
+			name:         "apply failed after the policy check passed",
+			planStatus:   models.ErroredApplyStatus,
+			policyStatus: passed,
+		},
+		{
+			name:         "apply was refused after the policy check failed",
+			planStatus:   models.ErroredApplyStatus,
+			policyStatus: failed,
+			wantApply:    notPassed,
+			wantPlan:     notPassed,
+		},
+		{
+			name:                "planned with policy checks disabled for the project",
+			pending:             true,
+			planStatus:          models.PlannedPlanStatus,
+			policyCheckDisabled: true,
+		},
+		{
+			name:       "API call keeps its own policy status semantics",
+			pending:    true,
+			planStatus: models.PlannedPlanStatus,
+			api:        true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			requirements := []string{valid.PoliciesPassedCommandReq}
+			ctx := command.ProjectContext{
+				Log:                 logging.NewNoopLogger(t),
+				API:                 tt.api,
+				PlanRequirements:    requirements,
+				ApplyRequirements:   requirements,
+				ImportRequirements:  requirements,
+				PolicyCheckEnabled:  !tt.policyCheckDisabled,
+				PolicyCheckPending:  tt.pending,
+				ProjectPlanStatus:   tt.planStatus,
+				ProjectPolicyStatus: tt.policyStatus,
+				PolicySets: valid.PolicySets{
+					PolicySets: []valid.PolicySet{{Name: "policy1", ApproveCount: 1}},
+				},
+			}
+			a := &events.DefaultCommandRequirementHandler{}
+			want := func(format string, cmd command.Name) string {
+				if format == "" {
+					return ""
+				}
+				return fmt.Sprintf(format, cmd)
+			}
+
+			gotApply, err := a.ValidateApplyProject("repoDir", ctx)
+			assert.NoError(t, err)
+			assert.Equal(t, want(tt.wantApply, command.Apply), gotApply)
+
+			gotImport, err := a.ValidateImportProject("repoDir", ctx)
+			assert.NoError(t, err)
+			assert.Equal(t, want(tt.wantApply, command.Import), gotImport)
+
+			// A plan is never refused for a missing policy check, or the
+			// project could not be planned again to get one.
+			gotPlan, err := a.ValidatePlanProject("repoDir", ctx)
+			assert.NoError(t, err)
+			assert.Equal(t, want(tt.wantPlan, command.Plan), gotPlan)
+		})
+	}
+}
+
+// TestPoliciesPassed_PullStatusLifecycle runs the policies_passed requirement
+// against the status each database backend records for the commands of a pull
+// request.
+func TestPoliciesPassed_PullStatusLifecycle(t *testing.T) {
+	const notChecked = "Policies have not been checked for this plan; plan the project again before running apply."
+	const notPassed = "All policies must pass for project before running apply."
+
+	result := func(cmd command.Name, dir string, output command.ProjectCommandOutput) command.ProjectResult {
+		return command.ProjectResult{Command: cmd, RepoRelDir: dir, Workspace: "default", ProjectCommandOutput: output}
+	}
+	planned := func(dir string) command.ProjectResult {
+		return result(command.Plan, dir, command.ProjectCommandOutput{
+			PlanSuccess: &models.PlanSuccess{TerraformOutput: "Plan: 1 to add, 0 to change, 0 to destroy."},
+		})
+	}
+	planFailed := func(dir string) command.ProjectResult {
+		return result(command.Plan, dir, command.ProjectCommandOutput{Error: errors.New("exit status 1")})
+	}
+	policyChecked := func(cmd command.Name, dir string, passed bool, approvers ...string) command.ProjectResult {
+		var approvals []models.PolicySetApproval
+		for _, approver := range approvers {
+			approvals = append(approvals, models.PolicySetApproval{Approver: approver})
+		}
+		failure := ""
+		if !passed && len(approvals) == 0 {
+			failure = "Some policy sets did not pass."
+		}
+		return result(cmd, dir, command.ProjectCommandOutput{
+			Failure: failure,
+			PolicyCheckResults: &models.PolicyCheckResults{
+				PolicySetResults: []models.PolicySetResult{{
+					PolicySetName:    "policy1",
+					Passed:           passed,
+					ReqApprovalCount: 1,
+					Approvals:        approvals,
+				}},
+			},
+		})
+	}
+
+	type fixture struct {
+		t    *testing.T
+		db   db.Database
+		pull models.PullRequest
+	}
+	// run records the results of one command, as the command runners do.
+	run := func(f *fixture, results ...command.ProjectResult) {
+		f.t.Helper()
+		_, err := f.db.UpdatePullWithResults(f.pull, results)
+		require.NoError(f.t, err)
+	}
+	project := func(f *fixture, dir string) models.ProjectStatus {
+		f.t.Helper()
+		status, err := f.db.GetPullStatus(f.pull)
+		require.NoError(f.t, err)
+		for _, p := range status.Projects {
+			if p.RepoRelDir == dir {
+				return p
+			}
+		}
+		f.t.Fatalf("no status for %s", dir)
+		return models.ProjectStatus{}
+	}
+	// apply validates an apply of dir and records a refusal, which is what
+	// lets a second apply see a different status than the first.
+	apply := func(f *fixture, dir string) string {
+		f.t.Helper()
+		p := project(f, dir)
+		failure, err := (&events.DefaultCommandRequirementHandler{}).ValidateApplyProject("repoDir", command.ProjectContext{
+			Log:                 logging.NewNoopLogger(f.t),
+			ApplyRequirements:   []string{valid.PoliciesPassedCommandReq},
+			PolicyCheckEnabled:  true,
+			PolicyCheckPending:  p.PolicyCheckPending,
+			ProjectPlanStatus:   p.Status,
+			ProjectPolicyStatus: p.PolicyStatus,
+			PolicySets: valid.PolicySets{
+				PolicySets: []valid.PolicySet{{Name: "policy1", ApproveCount: 1}},
+			},
+		})
+		require.NoError(f.t, err)
+		if failure != "" {
+			run(f, result(command.Apply, dir, command.ProjectCommandOutput{Failure: failure}))
+		}
+		return failure
+	}
+
+	backends := map[string]func(t *testing.T) db.Database{
+		"boltdb": func(t *testing.T) db.Database {
+			b, err := boltdb.New(t.TempDir())
+			require.NoError(t, err)
+			return b
+		},
+		"redis": func(t *testing.T) db.Database {
+			s := miniredis.RunT(t)
+			r, err := redis.New(s.Host(), s.Server().Addr().Port, "", false, false, 0)
+			require.NoError(t, err)
+			return r
+		},
+	}
+	scenarios := map[string]func(f *fixture){
+		"plan error in another project": func(f *fixture) {
+			// dir2 fails to plan, so no policy check runs for dir1 either.
+			run(f, planned("dir1"), planFailed("dir2"))
+			assert.Empty(f.t, project(f, "dir1").PolicyStatus)
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+
+			// The refused apply replaced the plan status of dir1.
+			assert.Equal(f.t, models.ErroredApplyStatus, project(f, "dir1").Status)
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+
+			// Approving does not stand in for the policy check.
+			run(f, policyChecked(command.ApprovePolicies, "dir1", false, "owner"))
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+
+			// Planning dir2 alone runs its policy check, and only its.
+			run(f, planned("dir2"))
+			run(f, policyChecked(command.PolicyCheck, "dir2", true))
+			assert.Empty(f.t, apply(f, "dir2"))
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+
+			// dir1 then goes through its policy check and approval as usual.
+			run(f, planned("dir1"))
+			run(f, policyChecked(command.PolicyCheck, "dir1", false))
+			assert.Equal(f.t, notPassed, apply(f, "dir1"))
+			assert.Equal(f.t, notPassed, apply(f, "dir1"))
+			run(f, policyChecked(command.ApprovePolicies, "dir1", false, "owner"))
+			assert.Empty(f.t, apply(f, "dir1"))
+		},
+		"earlier pass does not cover a later plan": func(f *fixture) {
+			run(f, planned("dir1"), planned("dir2"))
+			run(f, policyChecked(command.PolicyCheck, "dir1", true), policyChecked(command.PolicyCheck, "dir2", true))
+			assert.Empty(f.t, apply(f, "dir1"))
+
+			run(f, planned("dir1"), planFailed("dir2"))
+			// The pass of the earlier plan is still recorded.
+			assert.True(f.t, project(f, "dir1").PolicyStatus[0].Passed)
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+		},
+		"earlier approval does not cover a plan of a new commit": func(f *fixture) {
+			run(f, planned("dir1"), planned("dir2"))
+			run(f, policyChecked(command.PolicyCheck, "dir1", false), policyChecked(command.PolicyCheck, "dir2", true))
+			run(f, policyChecked(command.ApprovePolicies, "dir1", false, "owner"))
+			assert.Empty(f.t, apply(f, "dir1"))
+
+			f.pull.HeadCommit = "sha2"
+			run(f, planned("dir1"), planFailed("dir2"))
+			// The approval is carried to the new commit for sticky approvals.
+			assert.Len(f.t, project(f, "dir1").PolicyStatus[0].Approvals, 1)
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+		},
+		"policy check that errors leaves the plan unchecked": func(f *fixture) {
+			run(f, planned("dir1"))
+			run(f, result(command.PolicyCheck, "dir1", command.ProjectCommandOutput{Error: errors.New("conftest: exit status 2")}))
+			assert.Equal(f.t, notChecked, apply(f, "dir1"))
+		},
+		"failed apply keeps the policy result": func(f *fixture) {
+			run(f, planned("dir1"))
+			run(f, policyChecked(command.PolicyCheck, "dir1", true))
+			run(f, result(command.Apply, "dir1", command.ProjectCommandOutput{Error: errors.New("exit status 1")}))
+			assert.Empty(f.t, apply(f, "dir1"))
+		},
+	}
+	for backend, newDB := range backends {
+		for name, scenario := range scenarios {
+			t.Run(backend+"/"+name, func(t *testing.T) {
+				database := newDB(t)
+				t.Cleanup(func() { database.Close() })
+				scenario(&fixture{t: t, db: database, pull: models.PullRequest{
+					Num:        1,
+					HeadCommit: "sha1",
+					BaseRepo: models.Repo{
+						FullName: "owner/repo",
+						VCSHost:  models.VCSHost{Hostname: "github.com"},
+					},
+				}})
+			})
+		}
 	}
 }

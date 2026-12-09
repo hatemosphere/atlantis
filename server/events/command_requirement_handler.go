@@ -91,6 +91,13 @@ func (a *DefaultCommandRequirementHandler) validateCommandRequirement(repoDir st
 			if ctx.API && ctx.Pull.Num <= 0 && ctx.RunPolicyChecks && len(ctx.ProjectPolicyStatus) == 0 {
 				return fmt.Sprintf("All policies must pass for project before running %s.", cmd), nil
 			}
+			// Policy checks are skipped for every project of a plan command in
+			// which any project failed to plan. A plan left like that has no
+			// failing policy set recorded against it, or only the results of an
+			// earlier plan, so PolicyCleared cannot tell it from one that passed.
+			if cmd != command.Plan && !ctx.API && ctx.PolicyCheckEnabled && ctx.PolicyCheckPending {
+				return fmt.Sprintf("Policies have not been checked for this plan; plan the project again before running %s.", cmd), nil
+			}
 			if !ctx.PolicyCleared() {
 				return fmt.Sprintf("All policies must pass for project before running %s.", cmd), nil
 			}

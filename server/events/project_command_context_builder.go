@@ -194,6 +194,9 @@ func (cb *PolicyCheckProjectCommandContextBuilder) BuildProjectContext(
 		abortOnExecutionOrderFail,
 		terraformClient,
 	)
+	for i := range projectCmds {
+		projectCmds[i].PolicyCheckEnabled = prjCfg.PolicyCheck
+	}
 
 	if cmdName == command.Plan && prjCfg.PolicyCheck {
 		ctx.Log.Debug("Building project command context for %s", command.PolicyCheck)
@@ -266,6 +269,7 @@ func newProjectCommandContext(ctx *command.Context,
 
 	var projectPlanStatus models.ProjectPlanStatus
 	var projectPolicyStatus []models.PolicySetStatus
+	var policyCheckPending bool
 
 	if ctx.PullStatus != nil {
 		for _, project := range ctx.PullStatus.Projects {
@@ -274,12 +278,14 @@ func newProjectCommandContext(ctx *command.Context,
 			if projCfg.Name == "" && project.RepoRelDir == projCfg.RepoRelDir {
 				projectPlanStatus = project.Status
 				projectPolicyStatus = project.PolicyStatus
+				policyCheckPending = project.PolicyCheckPending
 				break
 			}
 
 			if projCfg.Name != "" && project.ProjectName == projCfg.Name {
 				projectPlanStatus = project.Status
 				projectPolicyStatus = project.PolicyStatus
+				policyCheckPending = project.PolicyCheckPending
 				break
 			}
 		}
@@ -310,6 +316,7 @@ func newProjectCommandContext(ctx *command.Context,
 		Scope:                           scope,
 		ProjectPlanStatus:               projectPlanStatus,
 		ProjectPolicyStatus:             projectPolicyStatus,
+		PolicyCheckPending:              policyCheckPending,
 		Pull:                            ctx.Pull,
 		ProjectName:                     projCfg.Name,
 		PlanRequirements:                projCfg.PlanRequirements,
