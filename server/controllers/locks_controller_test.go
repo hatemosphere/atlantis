@@ -340,9 +340,10 @@ func TestDeleteLock_UpdateProjectStatus(t *testing.T) {
 	Assert(t, status.Projects != nil, "status projects was nil")
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:  workspaceName,
-			RepoRelDir: projectPath,
-			Status:     models.DiscardedPlanStatus,
+			Workspace:          workspaceName,
+			RepoRelDir:         projectPath,
+			Status:             models.DiscardedPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, status.Projects)
 }

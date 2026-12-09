@@ -223,6 +223,10 @@ func (cb *PolicyCheckProjectCommandContextBuilder) BuildProjectContext(
 		))
 	}
 
+	for i := range projectCmds {
+		projectCmds[i].PolicyCheckEnabled = prjCfg.PolicyCheck
+	}
+
 	return
 }
 
@@ -263,22 +267,13 @@ func newProjectCommandContext(ctx *command.Context,
 
 	var projectPlanStatus models.ProjectPlanStatus
 	var projectPolicyStatus []models.PolicySetStatus
+	var policyCheckPending bool
 
 	if ctx.PullStatus != nil {
-		for _, project := range ctx.PullStatus.Projects {
-
-			// if name is not used, let's match the directory
-			if projCfg.Name == "" && project.RepoRelDir == projCfg.RepoRelDir {
-				projectPlanStatus = project.Status
-				projectPolicyStatus = project.PolicyStatus
-				break
-			}
-
-			if projCfg.Name != "" && project.ProjectName == projCfg.Name {
-				projectPlanStatus = project.Status
-				projectPolicyStatus = project.PolicyStatus
-				break
-			}
+		if project := findProjectInPullStatus(ctx.PullStatus, projCfg.Workspace, projCfg.RepoRelDir, projCfg.Name); project != nil {
+			projectPlanStatus = project.Status
+			projectPolicyStatus = project.PolicyStatus
+			policyCheckPending = project.PolicyCheckPending
 		}
 	}
 
@@ -307,6 +302,7 @@ func newProjectCommandContext(ctx *command.Context,
 		Scope:                           scope,
 		ProjectPlanStatus:               projectPlanStatus,
 		ProjectPolicyStatus:             projectPolicyStatus,
+		PolicyCheckPending:              policyCheckPending,
 		Pull:                            ctx.Pull,
 		ProjectName:                     projCfg.Name,
 		PlanRequirements:                projCfg.PlanRequirements,

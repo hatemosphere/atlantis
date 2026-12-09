@@ -1,0 +1,3 @@
+Ran Apply for dir: `dir1` workspace: `default`
+
+**Apply Failed**: Policies must be checked for project before running apply; run `atlantis plan -d dir1` first.

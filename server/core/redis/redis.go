@@ -524,6 +524,7 @@ func (r *RedisDB) UpdatePullWithResults(pull models.PullRequest, newResults []co
 
 					proj.Status = res.PlanStatus()
 					proj.PlanHash = res.PlanHashAfterMerge(proj.PlanHash)
+					proj.PolicyCheckPending = res.PolicyCheckPendingAfterMerge(proj.PolicyCheckPending)
 
 					// Updating only policy sets which are included in results; keeping the rest.
 					if len(proj.PolicyStatus) > 0 {
@@ -627,12 +628,13 @@ func (r *RedisDB) pullKey(pull models.PullRequest) (string, error) {
 
 func (r *RedisDB) projectResultToProject(p command.ProjectResult) models.ProjectStatus {
 	return models.ProjectStatus{
-		Workspace:    p.Workspace,
-		RepoRelDir:   p.RepoRelDir,
-		ProjectName:  p.ProjectName,
-		PolicyStatus: p.PolicyStatus(),
-		Status:       p.PlanStatus(),
-		PlanHash:     p.PlanHashAfterMerge(""),
+		Workspace:          p.Workspace,
+		RepoRelDir:         p.RepoRelDir,
+		ProjectName:        p.ProjectName,
+		PolicyStatus:       p.PolicyStatus(),
+		Status:             p.PlanStatus(),
+		PlanHash:           p.PlanHashAfterMerge(""),
+		PolicyCheckPending: p.PolicyCheckPendingAfterMerge(true),
 	}
 }
 

@@ -46,7 +46,7 @@ If you are using [policy checking](policy-checking.md), you must also allowlist 
 --gh-team-allowlist="*:plan,*:policy_check,myteam:apply"
 ```
 
-`policy_check` is an internal command that runs automatically after `plan`. Without allowlisting it, manual `atlantis plan` commands will skip policy checks (though autoplans will still work). See [Policy Checking](policy-checking.md#step-1-enable-the-workflow) for details.
+`policy_check` is an internal command that runs automatically after `plan`. Without allowlisting it, manual `atlantis plan` commands will skip policy checks and their plans cannot be applied (though autoplans will still work). See [Policy Checking](policy-checking.md#step-1-enable-the-workflow) for details.
 :::
 
 ### External command

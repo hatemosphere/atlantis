@@ -201,6 +201,90 @@ func TestProjectResult_PlanStatus(t *testing.T) {
 	}
 }
 
+func TestProjectResult_PolicyCheckPendingAfterMerge(t *testing.T) {
+	cases := map[string]struct {
+		p        command.ProjectResult
+		existing bool
+		exp      bool
+	}{
+		"plan": {
+			p: command.ProjectResult{
+				Command: command.Plan,
+				ProjectCommandOutput: command.ProjectCommandOutput{
+					PlanSuccess: &models.PlanSuccess{},
+				},
+			},
+			exp: true,
+		},
+		"plan error": {
+			p: command.ProjectResult{
+				Command: command.Plan,
+				ProjectCommandOutput: command.ProjectCommandOutput{
+					Error: errors.New("err"),
+				},
+			},
+			exp: true,
+		},
+		"policy check with results": {
+			p: command.ProjectResult{
+				Command: command.PolicyCheck,
+				ProjectCommandOutput: command.ProjectCommandOutput{
+					Failure:            "failure",
+					PolicyCheckResults: &models.PolicyCheckResults{},
+				},
+			},
+			existing: true,
+			exp:      false,
+		},
+		"policy check error without results": {
+			p: command.ProjectResult{
+				Command: command.PolicyCheck,
+				ProjectCommandOutput: command.ProjectCommandOutput{
+					Error: errors.New("err"),
+				},
+			},
+			existing: true,
+			exp:      true,
+		},
+		"approve policies does not stand in for a policy check": {
+			p: command.ProjectResult{
+				Command: command.ApprovePolicies,
+				ProjectCommandOutput: command.ProjectCommandOutput{
+					PolicyCheckResults: &models.PolicyCheckResults{},
+				},
+			},
+			existing: true,
+			exp:      true,
+		},
+		"apply keeps pending": {
+			p: command.ProjectResult{
+				Command: command.Apply,
+				ProjectCommandOutput: command.ProjectCommandOutput{
+					Failure: "failure",
+				},
+			},
+			existing: true,
+			exp:      true,
+		},
+		"apply keeps checked": {
+			p: command.ProjectResult{
+				Command: command.Apply,
+				ProjectCommandOutput: command.ProjectCommandOutput{
+					Failure: "failure",
+				},
+			},
+			existing: false,
+			exp:      false,
+		},
+	}
+
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			Equals(t, c.exp, c.p.PolicyCheckPendingAfterMerge(c.existing))
+		})
+	}
+}
+
 func TestPlanSuccess_Summary(t *testing.T) {
 	cases := []struct {
 		p         command.ProjectResult

@@ -867,6 +867,9 @@ type ProjectStatus struct {
 	// Empty for statuses written before hashes were recorded and for
 	// workflows whose plan stage manages its own plan file.
 	PlanHash string
+	// PolicyCheckPending is true from when the project is planned until a
+	// policy check has results for that plan.
+	PolicyCheckPending bool
 }
 
 // ProjectPlanStatus is the status of where this project is at in the planning

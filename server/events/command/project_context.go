@@ -107,6 +107,11 @@ type ProjectContext struct {
 	PullStatus *models.PullStatus
 	// ProjectPolicyStatus is the status of policy sets of the current project prior to this command.
 	ProjectPolicyStatus []models.PolicySetStatus
+	// PolicyCheckEnabled is true if policy checks run for this project.
+	PolicyCheckEnabled bool
+	// PolicyCheckPending is true if the project's current plan has not been
+	// policy checked.
+	PolicyCheckPending bool
 	// RunPolicyChecks is true for API workflows that explicitly execute policy
 	// checks and should fail closed if policy status is missing.
 	RunPolicyChecks bool

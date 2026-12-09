@@ -20,6 +20,8 @@ Any failures need to either be addressed in a successive commit, or approved by 
 
 ![Policy Check Approval](./images/policy-check-approval.png)
 
+If any project in a plan command fails to plan, policy checks are skipped for all projects in that command. A project that was planned but not policy checked must be planned again, for example with `atlantis plan -d <dir>`, before it can be applied.
+
 Policy approvals may be cleared either by re-planning, or by issuing the following command:
 
 ```shell
@@ -58,7 +60,7 @@ Alternatively, you can use `allowed_overrides: [policy_check]` in your [server-s
 - `policy_check` is an internal command that runs automatically after `plan`
 - When using team allowlists, Atlantis checks if the user is authorized to run `policy_check`
 - Autoplans bypass this check (they don't have a user), which is why they work without this configuration
-- Without allowlisting `policy_check`, manual `atlantis plan` commands will plan successfully but skip policy checks
+- Without allowlisting `policy_check`, manual `atlantis plan` commands will plan successfully but skip policy checks, and a plan that has not been policy checked cannot be applied
 
 See [Repo and Project Permissions](repo-and-project-permissions.md#server-option-gh-team-allowlist) for more information about team allowlists.
 :::
