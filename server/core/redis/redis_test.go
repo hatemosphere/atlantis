@@ -708,10 +708,11 @@ func TestPullStatus_UpdateGet(t *testing.T) {
 	Equals(t, pull, maybeStatus.Pull) // nolint: staticcheck
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "default",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.ErroredPlanStatus,
+			Workspace:          "default",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.ErroredPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, status.Projects)
 }
@@ -818,16 +819,18 @@ func TestPullStatus_UpdateProject(t *testing.T) {
 	Equals(t, pull, status.Pull) // nolint: staticcheck
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "default",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.DiscardedPlanStatus,
+			Workspace:          "default",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.DiscardedPlanStatus,
+			PolicyCheckPending: true,
 		},
 		{
-			Workspace:   "staging",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.AppliedPlanStatus,
+			Workspace:          "staging",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.AppliedPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, status.Projects) // nolint: staticcheck
 }
@@ -891,10 +894,11 @@ func TestPullStatus_UpdateNewCommit(t *testing.T) {
 	Equals(t, pull, maybeStatus.Pull)
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "staging",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.AppliedPlanStatus,
+			Workspace:          "staging",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.AppliedPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, maybeStatus.Projects)
 }
@@ -958,10 +962,11 @@ func TestPullStatus_UpdateSameCommitNewBaseBranch(t *testing.T) {
 	Equals(t, pull, maybeStatus.Pull)
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "staging",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.PlannedPlanStatus,
+			Workspace:          "staging",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.PlannedPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, maybeStatus.Projects)
 }
@@ -1020,10 +1025,11 @@ func TestRedis_SameCommitBackfillBaseDoesNotPromoteLegacyOldBaseProjects(t *test
 	Equals(t, "main", status.Pull.BaseBranch)
 	Equals(t, []models.ProjectStatus{
 		{
-			Workspace:   "staging",
-			RepoRelDir:  ".",
-			ProjectName: "",
-			Status:      models.PlannedPlanStatus,
+			Workspace:          "staging",
+			RepoRelDir:         ".",
+			ProjectName:        "",
+			Status:             models.PlannedPlanStatus,
+			PolicyCheckPending: true,
 		},
 	}, status.Projects)
 
@@ -1134,27 +1140,82 @@ func TestPullStatus_UpdateMerge_Apply(t *testing.T) {
 		Equals(t, pull, s.Pull)
 		Equals(t, []models.ProjectStatus{
 			{
-				RepoRelDir: "mergeme",
-				Workspace:  "default",
-				Status:     models.AppliedPlanStatus,
+				RepoRelDir:         "mergeme",
+				Workspace:          "default",
+				Status:             models.AppliedPlanStatus,
+				PolicyCheckPending: true,
 			},
 			{
-				RepoRelDir:  "projectname",
-				Workspace:   "default",
-				ProjectName: "projectname",
-				Status:      models.ErroredApplyStatus,
+				RepoRelDir:         "projectname",
+				Workspace:          "default",
+				ProjectName:        "projectname",
+				Status:             models.ErroredApplyStatus,
+				PolicyCheckPending: true,
 			},
 			{
-				RepoRelDir: "staythesame",
-				Workspace:  "default",
-				Status:     models.PlannedPlanStatus,
+				RepoRelDir:         "staythesame",
+				Workspace:          "default",
+				Status:             models.PlannedPlanStatus,
+				PolicyCheckPending: true,
 			},
 			{
-				RepoRelDir: "newresult",
-				Workspace:  "default",
-				Status:     models.AppliedPlanStatus,
+				RepoRelDir:         "newresult",
+				Workspace:          "default",
+				Status:             models.AppliedPlanStatus,
+				PolicyCheckPending: true,
 			},
 		}, updateStatus.Projects)
+	}
+}
+
+// Test that a plan stays pending a policy check until a policy check has
+// results for it.
+func TestPullStatus_UpdateMerge_PolicyCheckPending(t *testing.T) {
+	s := miniredis.RunT(t)
+	rdb := newTestRedis(s)
+
+	pull := models.PullRequest{
+		Num:        1,
+		HeadCommit: "sha",
+		BaseRepo: models.Repo{
+			FullName: "runatlantis/atlantis",
+			VCSHost: models.VCSHost{
+				Hostname: "github.com",
+				Type:     models.Github,
+			},
+		},
+	}
+	policyCheckResults := &models.PolicyCheckResults{
+		PolicySetResults: []models.PolicySetResult{
+			{
+				PolicySetName: "policy1",
+				Passed:        true,
+			},
+		},
+	}
+	steps := []struct {
+		command    command.Name
+		output     command.ProjectCommandOutput
+		expPending bool
+	}{
+		{command.Plan, command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}, true},
+		{command.ApprovePolicies, command.ProjectCommandOutput{PolicyCheckResults: policyCheckResults}, true},
+		{command.Apply, command.ProjectCommandOutput{Failure: "failure"}, true},
+		{command.PolicyCheck, command.ProjectCommandOutput{PolicyCheckResults: policyCheckResults}, false},
+		{command.Apply, command.ProjectCommandOutput{Error: errors.New("apply error")}, false},
+		{command.Plan, command.ProjectCommandOutput{PlanSuccess: &models.PlanSuccess{}}, true},
+	}
+	for _, s := range steps {
+		status, err := rdb.UpdatePullWithResults(pull, []command.ProjectResult{
+			{
+				Command:              s.command,
+				RepoRelDir:           ".",
+				Workspace:            "default",
+				ProjectCommandOutput: s.output,
+			},
+		})
+		Ok(t, err)
+		Equals(t, s.expPending, status.Projects[0].PolicyCheckPending)
 	}
 }
 

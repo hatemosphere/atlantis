@@ -345,6 +345,61 @@ func TestAggregateApplyRequirements_ValidateApplyProject(t *testing.T) {
 			wantErr:     assert.NoError,
 		},
 		{
+			name: "fail by plan not policy checked",
+			ctx: command.ProjectContext{
+				ApplyRequirements:  []string{valid.PoliciesPassedCommandReq},
+				PolicyCheckEnabled: true,
+				PolicyCheckPending: true,
+				RePlanCmd:          "atlantis plan -d dir1 -- -lock=false",
+			},
+			wantFailure: "Policies must be checked for project before running apply; run `atlantis plan -d dir1` first.",
+			wantErr:     assert.NoError,
+		},
+		{
+			name: "fail by plan not policy checked after an earlier plan passed",
+			ctx: command.ProjectContext{
+				ApplyRequirements:  []string{valid.PoliciesPassedCommandReq},
+				PolicyCheckEnabled: true,
+				PolicyCheckPending: true,
+				RePlanCmd:          "atlantis plan -d dir1",
+				ProjectPolicyStatus: []models.PolicySetStatus{
+					{
+						PolicySetName: "policy1",
+						Passed:        true,
+					},
+				},
+				PolicySets: valid.PolicySets{
+					PolicySets: []valid.PolicySet{
+						{
+							Name:         "policy1",
+							ApproveCount: 1,
+						},
+					},
+				},
+			},
+			wantFailure: "Policies must be checked for project before running apply; run `atlantis plan -d dir1` first.",
+			wantErr:     assert.NoError,
+		},
+		{
+			name: "pass plan not policy checked when policy checks are disabled",
+			ctx: command.ProjectContext{
+				ApplyRequirements:  []string{valid.PoliciesPassedCommandReq},
+				PolicyCheckPending: true,
+			},
+			wantErr: assert.NoError,
+		},
+		{
+			name: "API call with PR is not blocked by plan not policy checked",
+			ctx: command.ProjectContext{
+				API:                true,
+				Pull:               models.PullRequest{Num: 1},
+				ApplyRequirements:  []string{valid.PoliciesPassedCommandReq},
+				PolicyCheckEnabled: true,
+				PolicyCheckPending: true,
+			},
+			wantErr: assert.NoError,
+		},
+		{
 			name: "fail by no mergeable",
 			ctx: command.ProjectContext{
 				ApplyRequirements: []string{raw.MergeableRequirement},
@@ -881,6 +936,15 @@ func TestAggregateApplyRequirements_ValidateImportProject(t *testing.T) {
 			},
 			wantFailure: "Default branch must be rebased onto pull request before running import.",
 			wantErr:     assert.NoError,
+		},
+		{
+			name: "pass plan not policy checked",
+			ctx: command.ProjectContext{
+				ImportRequirements: []string{valid.PoliciesPassedCommandReq},
+				PolicyCheckEnabled: true,
+				PolicyCheckPending: true,
+			},
+			wantErr: assert.NoError,
 		},
 	}
 	for _, tt := range tests {

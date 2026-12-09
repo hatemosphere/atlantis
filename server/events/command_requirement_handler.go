@@ -91,6 +91,14 @@ func (a *DefaultCommandRequirementHandler) validateCommandRequirement(repoDir st
 			if ctx.API && ctx.Pull.Num <= 0 && ctx.RunPolicyChecks && len(ctx.ProjectPolicyStatus) == 0 {
 				return fmt.Sprintf("All policies must pass for project before running %s.", cmd), nil
 			}
+			// PolicyCleared only sees recorded policy set results, so a plan that
+			// was never policy checked would pass it. API calls track their own
+			// pull status and are not covered here.
+			if cmd == command.Apply && !ctx.API && ctx.PolicyCheckEnabled && ctx.PolicyCheckPending {
+				// The re-plan command carries the extra args of this command.
+				rePlanCmd := strings.TrimSpace(strings.Split(ctx.RePlanCmd, "--")[0])
+				return fmt.Sprintf("Policies must be checked for project before running %s; run `%s` first.", cmd, rePlanCmd), nil
+			}
 			if !ctx.PolicyCleared() {
 				return fmt.Sprintf("All policies must pass for project before running %s.", cmd), nil
 			}

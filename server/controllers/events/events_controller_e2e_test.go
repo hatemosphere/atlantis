@@ -1215,6 +1215,35 @@ func TestGitHubWorkflowWithPolicyCheck(t *testing.T) {
 			},
 		},
 		{
+			Description:   "plan error in another project skips policy checks and blocks apply",
+			RepoDir:       "policy-checks-plan-error",
+			ModifiedFiles: []string{"dir1/main.tf", "dir2/main.tf"},
+			PolicyCheck:   true,
+			ExpAutoplan:   true,
+			// The autoplan runs no policy checks because dir2 fails to plan.
+			ExpPolicyChecks: false,
+			Comments: []string{
+				"atlantis apply -d dir1",
+				// A refused apply must not make the next one pass.
+				"atlantis apply -d dir1",
+				"atlantis plan -d dir1",
+				"atlantis apply -d dir1",
+				"atlantis approve_policies -d dir1",
+				"atlantis apply -d dir1",
+			},
+			ExpReplies: [][]string{
+				{"exp-output-autoplan.txt"},
+				{"exp-output-apply-unchecked.txt"},
+				{"exp-output-apply-unchecked.txt"},
+				{"exp-output-plan.txt"},
+				{"exp-output-policy-check.txt"},
+				{"exp-output-apply-failed.txt"},
+				{"exp-output-approve-policies.txt"},
+				{"exp-output-apply.txt"},
+				{"exp-output-merge.txt"},
+			},
+		},
+		{
 			Description:     "sticky approval survives re-plan",
 			RepoDir:         "policy-checks-sticky-approvals",
 			ModifiedFiles:   []string{"main.tf"},
@@ -1879,6 +1908,11 @@ func assertCommentEquals(t *testing.T, expReplies []string, act string, repoDir 
 	// makes comparison impossible.
 	resourceRegex := regexp.MustCompile(`null_resource\.simple(\[\d])?\d?:.*`)
 	act = resourceRegex.ReplaceAllString(act, "null_resource.simple:")
+
+	// Replace the data dir, which differs on every run, in the error of a
+	// failed run step.
+	dataDirRegex := regexp.MustCompile(`in (["'])/\S*/repos/`)
+	act = dataDirRegex.ReplaceAllString(act, "in ${1}/repos/")
 
 	// For parallel plans and applies, do a substring match since output may be out of order
 	var replyMatchesExpected func(string, string) bool

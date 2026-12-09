@@ -469,6 +469,7 @@ func (b *BoltDB) UpdatePullWithResults(pull models.PullRequest, newResults []com
 						res.ProjectName == proj.ProjectName {
 
 						proj.Status = res.PlanStatus()
+						proj.PolicyCheckPending = res.PolicyCheckPendingAfterMerge(proj.PolicyCheckPending)
 
 						// Updating only policy sets which are included in results; keeping the rest.
 						if len(proj.PolicyStatus) > 0 {
@@ -631,11 +632,12 @@ func (b *BoltDB) writePullToBucket(bucket *bolt.Bucket, key []byte, pull models.
 
 func (b *BoltDB) projectResultToProject(p command.ProjectResult) models.ProjectStatus {
 	return models.ProjectStatus{
-		Workspace:    p.Workspace,
-		RepoRelDir:   p.RepoRelDir,
-		ProjectName:  p.ProjectName,
-		PolicyStatus: p.PolicyStatus(),
-		Status:       p.PlanStatus(),
+		Workspace:          p.Workspace,
+		RepoRelDir:         p.RepoRelDir,
+		ProjectName:        p.ProjectName,
+		PolicyStatus:       p.PolicyStatus(),
+		Status:             p.PlanStatus(),
+		PolicyCheckPending: p.PolicyCheckPendingAfterMerge(true),
 	}
 }
 

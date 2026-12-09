@@ -58,6 +58,18 @@ func (p ProjectResult) PolicyStatus() []models.PolicySetStatus {
 	return policyStatuses
 }
 
+// PolicyCheckPendingAfterMerge returns whether the project's plan still has to
+// be policy checked once this result is merged into its status.
+func (p ProjectResult) PolicyCheckPendingAfterMerge(existing bool) bool {
+	switch {
+	case p.Command == Plan:
+		return true
+	case p.Command == PolicyCheck && p.PolicyCheckResults != nil:
+		return false
+	}
+	return existing
+}
+
 // PlanStatus returns the plan status.
 func (p ProjectResult) PlanStatus() models.ProjectPlanStatus {
 	switch p.Command {
